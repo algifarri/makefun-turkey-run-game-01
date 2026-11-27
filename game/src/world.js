@@ -21,16 +21,42 @@ const PX_PER_METER = 24;
 // Obstacle shapes: ground-anchored unless `hanging` (the carving knife,
 // which swings down from the kitchen ceiling and must be ducked under).
 const SHAPES = {
-  fence: { w: 34, h: 80 },
-  hay: { w: 66, h: 62 },
-  crate: { w: 58, h: 58 },
-  pitchfork: { w: 30, h: 98 },
-  oven: { w: 92, h: 120 },
-  pot: { w: 72, h: 44 },
-  pin: { w: 78, h: 26 },
+  fence: { w: 34, h: 72 },
+  hay: { w: 60, h: 58 },
+  crate: { w: 52, h: 54 },
+  pitchfork: { w: 30, h: 88 },
+  oven: { w: 80, h: 88 },
+  pot: { w: 72, h: 40 },
+  pin: { w: 78, h: 24 },
   puddle: { w: 130, h: 12 },
   knife: { w: 26, h: 0, hanging: true },
 };
+
+/**
+ * The window of a jump, in seconds after take-off, during which the
+ * turkey's feet are above `height` px: rise (going up) to fall (coming
+ * down). Computed by stepping the same fixed-step integrator the world
+ * uses, so it matches the real jump exactly — the analytic parabola runs
+ * up to ~17 px higher near the end of the flight.
+ */
+export function jumpWindowFor(height) {
+  let vy = -JUMP_VELOCITY;
+  let y = GROUND_Y;
+  let rise = 0;
+  let fall = 0;
+  let t = 0;
+  for (let step = 0; step < 240; step += 1) {
+    vy += GRAVITY * STEP;
+    y += vy * STEP;
+    t += STEP;
+    if (y >= GROUND_Y) break;
+    if (GROUND_Y - y > height) {
+      if (rise === 0) rise = t;
+      fall = t;
+    }
+  }
+  return { rise, fall };
+}
 
 const STAGE_OBSTACLES = [
   ['fence', 'hay', 'puddle', 'crate'],
@@ -92,15 +118,20 @@ export function createWorld(random) {
     const kinds = STAGE_OBSTACLES[state.stageIndex];
     const roll = random();
     const spawnX = VIEW_WIDTH + 80;
+    // How far past spawnX the pattern's last hazard sits: the next spawn
+    // must wait for it, or hazards from two spawns end up bumper to
+    // bumper with no room to land and jump again between them.
+    let trailPx = 0;
     if (roll < 0.62) {
       const kind = pick(random, kinds);
       state.obstacles.push(makeObstacle(kind, spawnX));
       if (random() < 0.45) layCornArc(spawnX);
     } else if (roll < 0.82) {
-      // Two low hurdles close together, one jump clears both.
+      // Two low hurdles with room to land and jump again between them.
       const kind = pick(random, kinds.filter((k) => k !== 'oven' && k !== 'knife'));
       state.obstacles.push(makeObstacle(kind, spawnX));
-      state.obstacles.push(makeObstacle(kind, spawnX + 150));
+      state.obstacles.push(makeObstacle(kind, spawnX + 280));
+      trailPx = 280;
     } else {
       // A corn trail, sometimes with a golden feather floating high.
       for (let i = 0; i < 4; i += 1) {
@@ -113,8 +144,12 @@ export function createWorld(random) {
     if (random() < 0.05) {
       state.pickups.push({ kind: 'heart', x: spawnX + 220, y: GROUND_Y - 34, taken: false });
     }
-    const gapMeters = 9 + random() * 7 - Math.min(3, state.distance / 500);
-    state.nextSpawnAt = state.distance + Math.max(6.5, gapMeters);
+    // The gap is measured in seconds of running, not metres: at high speed
+    // a fixed metre gap would feed hazards faster than one jump lasts.
+    const speed = speedAt(state.distance);
+    const gapSeconds = 1.05 + random() * 0.25 - Math.min(0.1, state.distance / 20000);
+    const gapMeters = (gapSeconds * speed) / PX_PER_METER;
+    state.nextSpawnAt = state.distance + gapMeters + trailPx / PX_PER_METER;
   }
 
   function makeObstacle(kind, x) {
@@ -220,7 +255,7 @@ export function createWorld(random) {
       if (!boxesOverlap(box, obstacleBox(ob))) continue;
       if (ob.kind === 'puddle') {
         ob.hit = true;
-        state.farmerGap = Math.min(1, state.farmerGap + 0.08);
+        state.farmerGap = Math.min(1, state.farmerGap + 0.05);
         events |= EVENT_PUDDLE;
         continue;
       }
@@ -253,7 +288,7 @@ export function createWorld(random) {
   }
 
   reset();
-  return { state, reset, step, score, stageIndexAt, speedAt, playerBox, obstacleBox };
+  return { state, reset, step, score, stageIndexAt, speedAt, playerBox, obstacleBox, jumpWindowFor };
 }
 
 export { STEP };

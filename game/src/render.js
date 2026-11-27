@@ -33,8 +33,10 @@ function drawCloud(ctx, x, y, scale, color) {
 }
 
 function drawTurkey(ctx, x, feetY, scale, runPhase, ducking, blink) {
-  if (blink && Math.floor(runPhase * 14) % 2 === 0) return;
   ctx.save();
+  // While invulnerable the turkey flickers but never vanishes: a screenshot
+  // taken mid-flicker still shows the hero.
+  if (blink && Math.floor(runPhase * 14) % 2 === 0) ctx.globalAlpha = 0.35;
   ctx.translate(x, feetY);
   ctx.scale(scale, scale);
   const squash = ducking ? 0.62 : 1;
